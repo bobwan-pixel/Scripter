@@ -52,10 +52,7 @@ local defaults = {
         afk_z = 0.0
     },
     stats = {
-        completed = 0,
-        money_start = 0,
-        money_current = 0,
-        money_delta_session = 0
+        completed = 0
     }
 }
 
@@ -98,8 +95,6 @@ local runtime = {
     dialogTargetRow = nil,
     dialogSelectionVerified = false,
     dialogSelectionIndex = nil,
-    moneyDeltaSession = tonumber(cfg.stats.money_delta_session) or 0,
-    moneyResetSeen = false,
     initialized = false
 }
 
@@ -126,6 +121,8 @@ local function setState(nextState, message)
     runtime.status = message or nextState
     log(runtime.status)
 end
+
+local stopNavigation
 
 local function emergencyStop(reason)
     cfg.general.enabled = false
@@ -180,7 +177,7 @@ local function containsPlain(haystack, needle)
     return haystack:lower():find(needle:lower(), 1, true) ~= nil
 end
 
-local function stopNavigation()
+stopNavigation = function()
     if runtime.navigation.active then
         pcall(clearCharTasksImmediately, PLAYER_PED)
     end
@@ -426,19 +423,6 @@ local function handleDialogResponse(dialogId, button, listboxId, input)
     end
 end
 
-local function handleMoneyDelta(amount)
-    amount = tonumber(amount)
-    if not amount then return end
-    runtime.moneyDeltaSession = runtime.moneyDeltaSession + amount
-    cfg.stats.money_delta_session = runtime.moneyDeltaSession
-    saveConfig()
-end
-
-local function handleMoneyReset()
-    runtime.moneyResetSeen = true
-    runtime.status = 'Server money-reset event received; absolute cash balance is unknown.'
-end
-
 local function handleCheckpoint(x, y, z, radius)
     runtime.checkpoint.active = true
     runtime.checkpoint.x = tonumber(x) or 0.0
@@ -564,12 +548,6 @@ local function setupImgui()
             end
 
             imgui.Separator()
-            imgui.Text('MONEY TRACKER')
-            imgui.Text('Observed money delta: ' .. tostring(runtime.moneyDeltaSession))
-            imgui.Text('Money reset event: ' .. (runtime.moneyResetSeen and 'YES' or 'NO'))
-            imgui.TextWrapped('Ini akumulasi perubahan uang yang teramati, bukan saldo cash aktual.')
-
-            imgui.Separator()
             imgui.Text('DETECTORS')
             imgui.Text('MARITIM: ' .. (runtime.lastMaritimAt > 0 and 'Detected before' or 'Not detected'))
             imgui.Text('Completed jobs: ' .. tostring(cfg.stats.completed))
@@ -661,13 +639,5 @@ if okSampev then
 
     function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
         handleDialogResponse(dialogId, button, listboxId, input)
-    end
-
-    function sampev.onGivePlayerMoney(money)
-        handleMoneyDelta(money)
-    end
-
-    function sampev.onResetPlayerMoney()
-        handleMoneyReset()
     end
 end
