@@ -1,6 +1,6 @@
 script_name('Breeder Money Mechanic')
 script_author('Bobwan')
-script_version('0.2.0-dialog-reader')
+script_version('0.3.0-navigation')
 
 require 'lib.moonloader'
 
@@ -16,16 +16,15 @@ require 'lib.moonloader'
       - MARITIM and configurable completion chat detection
       - Dialog capture for later safe level matching
       - State/status display and Emergency Stop
+      - Native GTA pedestrian route task with arrival/stuck monitoring
+      - Optional return navigation to the saved AFK coordinate
 
-    Intentionally NOT enabled in this prototype:
-      - Automatic key injection / job activation
-      - Automatic list selection
-      - Automatic walking or pathfinding
-      - Automatic return-to-AFK
-      - Money reading
+    Still manual / not implemented:
+      - Pressing Y/N or selecting a dialog row automatically
+      - True custom obstacle-aware pathfinding
 
-    Those features require live-server/API verification. This file does not
-    pretend that a straight-line walk is obstacle-aware pathfinding.
+    Navigation uses GTA's native taskGoToCoordAnyMeans route task. It is not
+    guaranteed to handle every interior, obstacle, or server-specific situation.
 ]]
 
 local okSampev, sampev = pcall(require, 'samp.events')
@@ -93,6 +92,7 @@ local runtime = {
     lastMaritimAt = 0,
     lastCompletionAt = 0,
     lastError = '',
+    navigation = { active = false, target = nil, purpose = nil, lastX = nil, lastY = nil, lastZ = nil, lastProgressAt = 0, startedAt = 0, retries = 0 },
     parsedDialogRows = {},
     dialogRecognized = false,
     dialogTargetRow = nil,
@@ -129,6 +129,7 @@ end
 
 local function emergencyStop(reason)
     cfg.general.enabled = false
+    stopNavigation()
     runtime.emergency = true
     setState(STATE.STOPPED, 'EMERGENCY STOP: ' .. tostring(reason or 'Manual stop'))
     saveConfig()
@@ -179,6 +180,97 @@ local function containsPlain(haystack, needle)
     return haystack:lower():find(needle:lower(), 1, true) ~= nil
 end
 
+local function stopNavigation()
+    if runtime.navigation.active then
+        pcall(clearCharTasksImmediately, PLAYER_PED)
+    end
+    runtime.navigation.active = false
+    runtime.navigation.target = nil
+    runtime.navigation.purpose = nil
+end
+
+local function startNavigation(x, y, z, purpose)
+    if not cfg.general.auto_walk then
+        runtime.status = 'Auto Walk OFF. Tujuan tercatat, tetapi karakter tidak digerakkan.'
+        return false
+    end
+    if isCharInAnyCar(PLAYER_PED) then
+        runtime.status = 'Navigasi dibatalkan: keluar dari kendaraan terlebih dahulu.'
+        setState(STATE.ERROR, runtime.status)
+        return false
+    end
+    local ok, err = pcall(taskGoToCoordAnyMeans, PLAYER_PED, x, y, z, 4, -1)
+    if not ok then
+        runtime.lastError = tostring(err)
+        setState(STATE.ERROR, 'Gagal memulai navigasi: ' .. tostring(err))
+        return false
+    end
+    local px, py, pz = getPosition()
+    runtime.navigation.active = true
+    runtime.navigation.target = { x = x, y = y, z = z }
+    runtime.navigation.purpose = purpose
+    runtime.navigation.lastX, runtime.navigation.lastY, runtime.navigation.lastZ = px, py, pz
+    runtime.navigation.lastProgressAt = os.clock()
+    runtime.navigation.startedAt = os.clock()
+    runtime.navigation.retries = 0
+    if purpose == 'job' then
+        setState(STATE.MOVING_TO_JOB, 'Berjalan menuju CP Job menggunakan route task GTA.')
+    elseif purpose == 'checkpoint' then
+        setState(STATE.MOVING_TO_CHECKPOINT, 'Berjalan menuju checkpoint server.')
+    elseif purpose == 'afk' then
+        setState(STATE.RETURNING_TO_AFK, 'Kembali menuju koordinat AFK.')
+    end
+    return true
+end
+
+local function navigationTick()
+    local nav = runtime.navigation
+    if not nav.active or not nav.target then return end
+    if not cfg.general.enabled or runtime.emergency then
+        stopNavigation()
+        return
+    end
+    if isCharInAnyCar(PLAYER_PED) then
+        stopNavigation()
+        setState(STATE.ERROR, 'Navigasi dihentikan karena karakter masuk kendaraan.')
+        return
+    end
+    local x, y, z = getPosition()
+    if not x then return end
+    local t = nav.target
+    local dx, dy, dz = t.x - x, t.y - y, t.z - z
+    local dist = math.sqrt(dx * dx + dy * dy + dz * dz)
+    if dist <= 2.5 then
+        local purpose = nav.purpose
+        stopNavigation()
+        if purpose == 'job' then
+            setState(STATE.ACTIVATING_JOB, 'Tiba di CP Job. Tekan Y secara manual untuk memulai job.')
+        elseif purpose == 'checkpoint' then
+            setState(STATE.COMPLETING_TASK, 'Tiba di checkpoint. Interaksi N tetap manual.')
+        elseif purpose == 'afk' then
+            setState(STATE.WAITING_FOR_WORK, 'Tiba di koordinat AFK. Menunggu pesan MARITIM berikutnya.')
+        end
+        return
+    end
+    local moved = 0
+    if nav.lastX then
+        local mx, my, mz = x - nav.lastX, y - nav.lastY, z - nav.lastZ
+        moved = math.sqrt(mx * mx + my * my + mz * mz)
+    end
+    if moved >= 0.75 then
+        nav.lastProgressAt = os.clock()
+        nav.lastX, nav.lastY, nav.lastZ = x, y, z
+    elseif os.clock() - nav.lastProgressAt >= 15 then
+        stopNavigation()
+        setState(STATE.ERROR, 'Navigasi macet lebih dari 15 detik. Periksa jalan/halangan, lalu Start ulang.')
+        return
+    end
+    if os.clock() - nav.startedAt >= 180 then
+        stopNavigation()
+        setState(STATE.ERROR, 'Navigasi timeout 180 detik. Auto Walk dihentikan demi keamanan.')
+    end
+end
+
 local function startAutomation()
     if runtime.emergency then
         log('Emergency Stop aktif. Tekan Reset Emergency sebelum Start.')
@@ -199,12 +291,14 @@ end
 
 local function stopAutomation()
     cfg.general.enabled = false
+    stopNavigation()
     setState(STATE.STOPPED, 'Automation stopped manually.')
     saveConfig()
 end
 
 local function resetEmergency()
     runtime.emergency = false
+    stopNavigation()
     cfg.general.enabled = false
     setState(STATE.IDLE, 'Emergency reset. Automation remains disabled.')
     saveConfig()
@@ -217,9 +311,7 @@ local function handleChatMessage(message)
     if containsPlain(message, cfg.general.maritim_pattern) then
         runtime.lastMaritimAt = os.clock()
         if cfg.general.enabled and runtime.state == STATE.WAITING_FOR_WORK then
-            -- Navigation and key input are deliberately not invoked in this foundation.
-            runtime.status = 'MARITIM detected. Job navigation is not enabled in this build.'
-            log(runtime.status)
+            startNavigation(cfg.coordinates.job_x, cfg.coordinates.job_y, cfg.coordinates.job_z, 'job')
         end
     end
 
@@ -229,8 +321,11 @@ local function handleChatMessage(message)
         cfg.stats.completed = (tonumber(cfg.stats.completed) or 0) + 1
         saveConfig()
         if cfg.general.enabled then
-            runtime.status = 'Completion phrase detected. Return-to-AFK is not enabled in this build.'
-            log(runtime.status)
+            if cfg.general.auto_return_afk and cfg.general.auto_walk and cfg.coordinates.afk_set then
+                startNavigation(cfg.coordinates.afk_x, cfg.coordinates.afk_y, cfg.coordinates.afk_z, 'afk')
+            else
+                setState(STATE.WAITING_FOR_WORK, 'Job selesai. Auto Return AFK tidak aktif; kembali manual ke area AFK.')
+            end
         end
     end
 end
@@ -352,6 +447,9 @@ local function handleCheckpoint(x, y, z, radius)
     runtime.checkpoint.radius = tonumber(radius) or 0.0
     runtime.status = string.format('Checkpoint received: %.2f, %.2f, %.2f',
         runtime.checkpoint.x, runtime.checkpoint.y, runtime.checkpoint.z)
+    if cfg.general.enabled and cfg.general.auto_walk then
+        startNavigation(runtime.checkpoint.x, runtime.checkpoint.y, runtime.checkpoint.z, 'checkpoint')
+    end
 end
 
 local function setupImgui()
@@ -360,6 +458,8 @@ local function setupImgui()
     local visible = imgui.new.bool(true)
     local level = imgui.new.int(math.max(0, math.min(4, (tonumber(cfg.general.target_level) or 1) - 1)))
     local completion = imgui.new.char[256]()
+    local autoWalk = imgui.new.bool(cfg.general.auto_walk == true)
+    local autoReturn = imgui.new.bool(cfg.general.auto_return_afk == true)
     local ffi = require 'ffi'
     ffi.copy(completion, tostring(cfg.general.completion_pattern or ''))
 
@@ -417,6 +517,15 @@ local function setupImgui()
 
             imgui.Separator()
             imgui.Text('JOB SETTINGS')
+            if imgui.Checkbox('Auto Walk (native GTA route)', autoWalk) then
+                cfg.general.auto_walk = autoWalk[0]
+                if not cfg.general.auto_walk then stopNavigation() end
+                saveConfig()
+            end
+            if imgui.Checkbox('Auto Return AFK after completion', autoReturn) then
+                cfg.general.auto_return_afk = autoReturn[0]
+                saveConfig()
+            end
             if imgui.Combo('Target level', level, levels, #levels) then
                 cfg.general.target_level = level[0] + 1
                 runtime.dialogTargetRow = nil
@@ -472,8 +581,7 @@ local function setupImgui()
             end
 
             imgui.Separator()
-            imgui.TextWrapped('Prototype limitation: automatic movement, key input, dialog selection, ' ..
-                'pathfinding, AFK return and money reading are not active. No fake automation is run.')
+            imgui.TextWrapped('Navigasi memakai route task bawaan GTA, bukan pathfinding kustom. Tekan Y/N dan pilih level tetap manual. Jika karakter macet, script menghentikan navigasi.')
 
             if imgui.Button('Reset Emergency Stop', imgui.ImVec2(-1, 28)) then
                 resetEmergency()
@@ -524,6 +632,9 @@ function main()
         wait(250)
         if runtime.emergency then
             cfg.general.enabled = false
+            stopNavigation()
+        else
+            navigationTick()
         end
     end
 end
