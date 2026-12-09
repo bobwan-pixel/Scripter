@@ -1,6 +1,6 @@
 script_name('Breeder Money Mechanic')
 script_author('Bobwan')
-script_version('0.1.0-prototype')
+script_version('0.2.0-dialog-reader')
 
 require 'lib.moonloader'
 
@@ -235,6 +235,7 @@ local function handleChatMessage(message)
     end
 end
 
+
 local function stripSampColors(text)
     return tostring(text or ''):gsub('{%x%x%x%x%x%x}', '')
 end
@@ -243,8 +244,9 @@ local function parseLevelRows(dialogText)
     local rows = {}
     local targetLevel = tonumber(cfg.general.target_level) or 1
     local rowIndex = 0
+    local normalized = tostring(dialogText or ''):gsub('\r\n', '\n'):gsub('\r', '\n')
 
-    for rawLine in (tostring(dialogText or '') .. '\n'):gmatch('(.-)\r?\n') do
+    for rawLine in (normalized .. '\n'):gmatch('(.-)\n') do
         local line = stripSampColors(rawLine):gsub('^%s+', ''):gsub('%s+    runtime.checkpoint.active = true
     runtime.checkpoint.x = tonumber(x) or 0.0
     runtime.checkpoint.y = tonumber(y) or 0.0
@@ -258,7 +260,7 @@ local function setupImgui()
     if not okImgui then return end
 
     local visible = imgui.new.bool(true)
-    local level = imgui.new.int(tonumber(cfg.general.target_level) or 1)
+    local level = imgui.new.int(math.max(0, math.min(4, (tonumber(cfg.general.target_level) or 1) - 1)))
     local completion = imgui.new.char[256]()
     local ffi = require 'ffi'
     ffi.copy(completion, tostring(cfg.general.completion_pattern or ''))
@@ -318,7 +320,9 @@ local function setupImgui()
             imgui.Separator()
             imgui.Text('JOB SETTINGS')
             if imgui.Combo('Target level', level, levels, #levels) then
-                cfg.general.target_level = level[0]
+                cfg.general.target_level = level[0] + 1
+                runtime.dialogTargetRow = nil
+                runtime.dialogSelectionVerified = false
                 saveConfig()
             end
 
@@ -341,9 +345,9 @@ local function setupImgui()
                 imgui.Text('Target level: ' .. tostring(cfg.general.target_level))
                 imgui.Text('Target row (zero-based): ' ..
                     (runtime.dialogTargetRow ~= nil and tostring(runtime.dialogTargetRow) or 'Not found'))
-                imgui.Text('Selection: ' ..
-                    (runtime.dialogSelectionIndex ~= nil and tostring(runtime.dialogSelectionIndex) or 'Not verified'))
-                imgui.Text('Verified: ' .. (runtime.dialogSelectionVerified and 'YES' or 'NO'))
+                imgui.Text('Selection response: ' ..
+                    (runtime.dialogSelectionIndex ~= nil and tostring(runtime.dialogSelectionIndex) or 'Not received'))
+                imgui.Text('Selection verified: ' .. (runtime.dialogSelectionVerified and 'YES' or 'NO'))
                 for i, row in ipairs(runtime.parsedDialogRows) do
                     local marker = row.isTarget and ' [TARGET]' or ''
                     imgui.TextWrapped(string.format('%d. %s%s', i, row.text, marker))
@@ -355,8 +359,8 @@ local function setupImgui()
             imgui.Separator()
             imgui.Text('MONEY TRACKER')
             imgui.Text('Observed money delta: ' .. tostring(runtime.moneyDeltaSession))
-            imgui.Text('Money reset seen: ' .. (runtime.moneyResetSeen and 'YES' or 'NO'))
-            imgui.TextWrapped('Ini akumulasi event perubahan uang yang teramati, bukan saldo cash aktual.')
+            imgui.Text('Money reset event: ' .. (runtime.moneyResetSeen and 'YES' or 'NO'))
+            imgui.TextWrapped('Ini akumulasi perubahan uang yang teramati, bukan saldo cash aktual.')
 
             imgui.Separator()
             imgui.Text('DETECTORS')
@@ -505,7 +509,6 @@ local function handleDialogShown(dialogId, dialogType, title, button1, button2, 
     runtime.dialogTargetRow = nil
     runtime.parsedDialogRows = {}
 
-    -- SA-MP dialog type 2 = list, type 4 = tablist.
     if tonumber(dialogType) ~= 2 and tonumber(dialogType) ~= 4 then
         runtime.dialogRecognized = false
         runtime.status = 'Dialog bukan list/tablist. Pemilihan level dibatalkan.'
@@ -518,8 +521,10 @@ local function handleDialogShown(dialogId, dialogType, title, button1, button2, 
     runtime.dialogRecognized = ok
 
     if ok then
-        runtime.status = message .. ' Menunggu verifikasi selection aktual.'
-        if cfg.general.enabled then setState(STATE.READING_LEVEL_DIALOG, runtime.status) end
+        runtime.status = message .. ' Menunggu respons selection aktual.'
+        if cfg.general.enabled then
+            setState(STATE.READING_LEVEL_DIALOG, runtime.status)
+        end
     else
         runtime.status = 'Dialog level tidak valid: ' .. message
         log(runtime.status)
@@ -551,8 +556,6 @@ local function handleMoneyDelta(amount)
 end
 
 local function handleMoneyReset()
-    -- SA-MP sends a reset-money RPC without a new balance value.
-    -- Keep the observed delta ledger, but mark that absolute balance is unknown.
     runtime.moneyResetSeen = true
     runtime.status = 'Server money-reset event received; absolute cash balance is unknown.'
 end
