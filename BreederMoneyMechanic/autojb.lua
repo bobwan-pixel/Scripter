@@ -642,10 +642,14 @@ local function setupImgui()
     )
 end
 
+local function togglePanel()
+    runtime.showWindow = not runtime.showWindow
+end
+
 local function registerCommands()
-    sampRegisterChatCommand('autojb', function()
-        runtime.showWindow = not runtime.showWindow
-    end)
+    sampRegisterChatCommand('bmb', togglePanel)
+    -- Alias lama tetap dipertahankan agar command sebelumnya tidak rusak.
+    sampRegisterChatCommand('autojb', togglePanel)
     sampRegisterChatCommand('autojbstop', function()
         emergencyStop('Chat command /autojbstop')
     end)
@@ -668,7 +672,7 @@ function main()
 
     registerCommands()
     runtime.initialized = true
-    setState(STATE.IDLE, 'Loaded. Use /autojb to open the panel.')
+    setState(STATE.IDLE, 'Loaded. Use /bmb to open the panel.')
     log('autoJB prototype loaded. Automation remains OFF.')
 
     while true do
