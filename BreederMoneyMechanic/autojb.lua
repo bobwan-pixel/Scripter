@@ -324,10 +324,10 @@ local function handleDialogResponse(dialogId, button, listboxId, input)
         and chosen == runtime.dialogTargetRow
 
     if runtime.dialogSelectionVerified then
-        runtime.status = 'Selection terverifikasi: indeks ' .. tostring(chosen) ..
-            ' cocok dengan target level ' .. tostring(cfg.general.target_level) .. '.'
+        runtime.status = 'Audit respons: indeks ' .. tostring(chosen) ..
+            ' cocok dengan target level ' .. tostring(cfg.general.target_level) .. '. Ini pemeriksaan setelah respons dikirim.'
     else
-        runtime.status = 'Selection tidak cocok / tidak dapat diverifikasi. Jangan konfirmasi otomatis.'
+        runtime.status = 'Audit respons gagal: indeks tidak cocok / tidak terbaca. Tidak ada pemilihan otomatis.'
     end
 end
 
@@ -443,9 +443,9 @@ local function setupImgui()
                 imgui.Text('Target level: ' .. tostring(cfg.general.target_level))
                 imgui.Text('Target row (zero-based): ' ..
                     (runtime.dialogTargetRow ~= nil and tostring(runtime.dialogTargetRow) or 'Not found'))
-                imgui.Text('Selection response: ' ..
+                imgui.Text('Submitted selection index: ' ..
                     (runtime.dialogSelectionIndex ~= nil and tostring(runtime.dialogSelectionIndex) or 'Not received'))
-                imgui.Text('Selection verified: ' .. (runtime.dialogSelectionVerified and 'YES' or 'NO'))
+                imgui.Text('Submitted row matches target: ' .. (runtime.dialogSelectionVerified and 'YES' or 'NO'))
                 for i, row in ipairs(runtime.parsedDialogRows) do
                     local marker = row.isTarget and ' [TARGET]' or ''
                     imgui.TextWrapped(string.format('%d. %s%s', i, row.text, marker))
