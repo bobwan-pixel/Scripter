@@ -358,7 +358,7 @@ local function setupImgui()
     if not okImgui then return end
 
     local visible = imgui.new.bool(true)
-    local level = imgui.new.int(tonumber(cfg.general.target_level) or 1)
+    local level = imgui.new.int(math.max(0, math.min(4, (tonumber(cfg.general.target_level) or 1) - 1)))
     local completion = imgui.new.char[256]()
     local ffi = require 'ffi'
     ffi.copy(completion, tostring(cfg.general.completion_pattern or ''))
@@ -418,7 +418,9 @@ local function setupImgui()
             imgui.Separator()
             imgui.Text('JOB SETTINGS')
             if imgui.Combo('Target level', level, levels, #levels) then
-                cfg.general.target_level = level[0]
+                cfg.general.target_level = level[0] + 1
+                runtime.dialogTargetRow = nil
+                runtime.dialogSelectionVerified = false
                 saveConfig()
             end
 
@@ -431,6 +433,32 @@ local function setupImgui()
             else
                 imgui.Text('Active CP: none')
             end
+
+            imgui.Separator()
+            imgui.Text('DIALOG READER')
+            if runtime.lastDialog then
+                imgui.Text('Dialog ID: ' .. tostring(runtime.lastDialog.id) ..
+                    ' | Type: ' .. tostring(runtime.lastDialog.style))
+                imgui.TextWrapped('Title: ' .. runtime.lastDialog.title)
+                imgui.Text('Target level: ' .. tostring(cfg.general.target_level))
+                imgui.Text('Target row (zero-based): ' ..
+                    (runtime.dialogTargetRow ~= nil and tostring(runtime.dialogTargetRow) or 'Not found'))
+                imgui.Text('Selection response: ' ..
+                    (runtime.dialogSelectionIndex ~= nil and tostring(runtime.dialogSelectionIndex) or 'Not received'))
+                imgui.Text('Selection verified: ' .. (runtime.dialogSelectionVerified and 'YES' or 'NO'))
+                for i, row in ipairs(runtime.parsedDialogRows) do
+                    local marker = row.isTarget and ' [TARGET]' or ''
+                    imgui.TextWrapped(string.format('%d. %s%s', i, row.text, marker))
+                end
+            else
+                imgui.Text('Belum ada dialog tertangkap.')
+            end
+
+            imgui.Separator()
+            imgui.Text('MONEY TRACKER')
+            imgui.Text('Observed money delta: ' .. tostring(runtime.moneyDeltaSession))
+            imgui.Text('Money reset event: ' .. (runtime.moneyResetSeen and 'YES' or 'NO'))
+            imgui.TextWrapped('Ini akumulasi perubahan uang yang teramati, bukan saldo cash aktual.')
 
             imgui.Separator()
             imgui.Text('DETECTORS')
@@ -517,14 +545,18 @@ if okSampev then
     end
 
     function sampev.onShowDialog(dialogId, style, title, button1, button2, text)
-        runtime.lastDialog = {
-            id = tonumber(dialogId),
-            style = tonumber(style),
-            title = tostring(title or ''),
-            button1 = tostring(button1 or ''),
-            button2 = tostring(button2 or ''),
-            text = tostring(text or '')
-        }
-        runtime.status = 'Dialog captured. Automatic selection is disabled until selection APIs are verified.'
+        handleDialogShown(dialogId, style, title, button1, button2, text)
+    end
+
+    function sampev.onSendDialogResponse(dialogId, button, listboxId, input)
+        handleDialogResponse(dialogId, button, listboxId, input)
+    end
+
+    function sampev.onGivePlayerMoney(money)
+        handleMoneyDelta(money)
+    end
+
+    function sampev.onResetPlayerMoney()
+        handleMoneyReset()
     end
 end
